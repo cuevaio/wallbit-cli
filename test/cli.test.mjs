@@ -168,10 +168,15 @@ test("treats lost write acknowledgments as unknown outcomes", () => {
 test("requires a matching write receipt without treating a pending order as filled", () => {
   const trade = ["trades", "create", "--input", JSON.stringify(market), "--execute"];
   const card = ["cards", "update-status", "--card-uuid", cardUuid, "--status", "SUSPENDED", "--execute"];
+  const movement = ["operations", "internal", "--input", JSON.stringify(transfer), "--execute"];
   assert.equal(invoke(trade).output.result.data.status, "REQUESTED");
   assert.equal(invoke(card).output.result.data.status, "SUSPENDED");
-  for (const args of [trade, card]) {
-    const { status, output } = invoke(args, { mode: "mismatch" });
+  assert.equal(invoke(movement).output.result.status, "COMPLETED");
+  for (const [args, mode] of [
+    [trade, "mismatch"], [trade, "size-mismatch"], [card, "mismatch"],
+    [movement, "size-mismatch"], [movement, "currency-mismatch"]
+  ]) {
+    const { status, output } = invoke(args, { mode });
     assert.equal(status, 7);
     assert.equal(output.error.code, "OUTCOME_UNKNOWN");
   }
@@ -193,6 +198,8 @@ test("loads the key from a private file without exposing its path; direct input 
   const missing = invoke(args, { key: null, keyFile: join(scratch, "missing") }).output;
   assert.equal(missing.error.code, "MISSING_API_KEY");
   assert.doesNotMatch(missing.error.message, /wallbit-key-test/);
+  await writeFile(file, "a".repeat(4097));
+  assert.equal(invoke(args, { key: null, keyFile: file }).output.error.code, "MISSING_API_KEY");
 });
 
 test("read-only mode blocks every live write before authentication but still allows previews and fee reads", () => {

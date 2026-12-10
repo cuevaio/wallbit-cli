@@ -118,14 +118,31 @@ const trade = Schema.Struct({
 
 // Require enough of each documented response to acknowledge the requested write.
 // Financial statuses are returned as Wallbit reports them, including pending states.
+const tradeAmount = Schema.optionalKey(Schema.Finite);
+const tradePrice = Schema.optionalKey(Schema.NullOr(Schema.Finite));
+const currencyReceipt = Schema.optionalKey(Schema.Struct({ code }));
 const isTradeReceipt = Schema.is(Schema.Struct({
-  data: Schema.Struct({ symbol, direction, order_type: orderType, status: text })
+  data: Schema.Struct({
+    symbol, direction, order_type: orderType, status: text, amount: tradeAmount, shares: tradeAmount,
+    stop_price: tradePrice, limit_price: tradePrice,
+    time_in_force: Schema.optionalKey(Schema.NullOr(Schema.Literals(["DAY", "GTC"])))
+  })
 }));
-const isTransferReceipt = Schema.is(Schema.Struct({ uuid, status: text }));
+const isTransferReceipt = Schema.is(Schema.Struct({
+  uuid, status: text, source_currency: currencyReceipt, dest_currency: currencyReceipt,
+  source_amount: Schema.optionalKey(Schema.Finite)
+}));
 const isCardReceipt = Schema.is(Schema.Struct({ data: Schema.Struct({ uuid, status: cardStatus }) }));
 const isKeyRevocation = Schema.is(Schema.Struct({
   message: Schema.String.check(Schema.isPattern(/^API key revoked successfully\.?$/iu))
 }));
+
+function matchesReportedValue(expected: Value | undefined, reported: Value | null | undefined) {
+  if (expected === undefined || reported === undefined || expected === reported) return true;
+  if (typeof expected !== "number" || typeof reported !== "number") return false;
+  // Allow round-off in the numeric representation, not rounding to a different order size.
+  return Math.abs(expected - reported) <= Math.max(Math.abs(expected), Math.abs(reported)) * Number.EPSILON * 4;
+}
 
 export const operations: readonly Operation[] = [
   { command: "balance checking", method: "GET", path: "/balance/checking", title: "Get available checking balances",
@@ -139,7 +156,11 @@ export const operations: readonly Operation[] = [
     scope: "trade", effect: "trade", input: trade, send: "body",
     acknowledges: (result, input) => isTradeReceipt(result) &&
       result.data.symbol.toUpperCase() === String(input.symbol).toUpperCase() &&
-      result.data.direction === input.direction && result.data.order_type === input.order_type,
+      result.data.direction === input.direction && result.data.order_type === input.order_type &&
+      matchesReportedValue(input.amount, result.data.amount) && matchesReportedValue(input.shares, result.data.shares) &&
+      matchesReportedValue(input.stop_price, result.data.stop_price) &&
+      matchesReportedValue(input.limit_price, result.data.limit_price) &&
+      matchesReportedValue(input.time_in_force, result.data.time_in_force),
     notes: "Supply exactly one of amount (USD) and shares. Status REQUESTED is not a fill. STOP and STOP_LIMIT are listed by OpenAPI." },
   { command: "fees get", method: "POST", path: "/fees", title: "Get the account's fee configuration",
     scope: "read", effect: "read", input: Schema.Struct({ type: Schema.Literal("TRADE") }), send: "body",
@@ -175,7 +196,10 @@ export const operations: readonly Operation[] = [
       to: account,
       amount: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 999999 }))
     }).check(Schema.makeFilter(({ from, to }) => from !== to, { message: "from and to must differ" })),
-    acknowledges: isTransferReceipt,
+    acknowledges: (result, input) => isTransferReceipt(result) &&
+      matchesReportedValue(String(input.currency).toUpperCase(), result.source_currency?.code.toUpperCase()) &&
+      matchesReportedValue(String(input.currency).toUpperCase(), result.dest_currency?.code.toUpperCase()) &&
+      matchesReportedValue(input.amount, result.source_amount),
     notes: "Requires completed investment verification. Wallbit's reference does not identify a specific key scope." },
   { command: "cards list", method: "GET", path: "/cards", title: "List active or suspended cards",
     scope: "read", effect: "read", input: empty },

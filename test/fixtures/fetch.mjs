@@ -43,10 +43,19 @@ globalThis.fetch = async (url, options) => {
       const path = new URL(url).pathname;
       let result;
       if (path.endsWith("/trades")) {
-        const { symbol, direction, order_type } = request.body;
-        result = { data: { symbol, direction: mode === "mismatch" ? "SELL" : direction, order_type, status: "REQUESTED" } };
+        const { symbol, direction, order_type, amount, shares, stop_price, limit_price, time_in_force } = request.body;
+        result = { data: {
+          symbol, order_type, amount: mode === "size-mismatch" ? 99 : amount, shares, stop_price, limit_price, time_in_force,
+          direction: mode === "mismatch" ? "SELL" : direction, status: "REQUESTED"
+        } };
       } else if (path.endsWith("/operations/internal")) {
-        result = { uuid: "88fe2270-8945-4427-83c8-1927fb19bc54", status: "COMPLETED" };
+        result = {
+          uuid: "88fe2270-8945-4427-83c8-1927fb19bc54",
+          status: "COMPLETED",
+          source_amount: mode === "size-mismatch" ? 99 : request.body.amount,
+          source_currency: { code: request.body.currency },
+          dest_currency: { code: mode === "currency-mismatch" ? "EUR" : request.body.currency }
+        };
       } else if (options.method === "PATCH") {
         result = { data: { uuid: path.split("/").at(-2), status: mode === "mismatch" ? "ACTIVE" : request.body.status } };
       } else if (options.method === "DELETE") {

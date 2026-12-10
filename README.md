@@ -101,7 +101,7 @@ Once the exact operation is authorized, run it with `--execute` in place of `--d
 - Failure prints one JSON object to stderr with `ok: false` and `error.code`, `error.message`, and optional `error.details`. stdout stays empty.
 - Pagination is explicit: request one `--page` at a time. Asset rows are at `result.data`, and asset pagination fields are at `result.{current_page,pages,count}`. Transaction rows are at `result.data.data`, and transaction pagination fields are at `result.data.{current_page,pages,count}`.
 - Each invocation sends at most one request with a 20-second deadline. For rate-limited reads, use `error.details.rateLimit.retryAfter` (seconds or HTTP date) or `reset` (Unix seconds), when provided.
-- Live writes require a matching acknowledgment. If the acknowledgment is missing or unexpected, the CLI returns `OUTCOME_UNKNOWN`; check Wallbit state before sending another write. The public API does not document idempotency keys.
+- Live writes require an acknowledgment. The CLI checks trade terms and transfer amounts or currencies when Wallbit returns them. The transfer receipt has no source or destination account fields. If the acknowledgment is missing or unexpected, the CLI returns `OUTCOME_UNKNOWN`; check Wallbit state before sending another write. The public API does not document idempotency keys.
 
 | Exit | Meaning |
 | --- | --- |

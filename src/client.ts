@@ -12,6 +12,7 @@ const errorBody = Schema.Struct({
   retry_after: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)))
 });
 const jsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const maxKeyFileBytes = 4096;
 
 const apiKey = Effect.gen(function*() {
   const direct = yield* Config.option(Config.Redacted("WALLBIT_API_KEY"));
@@ -26,8 +27,17 @@ const apiKey = Effect.gen(function*() {
       const handle = await open(file.value, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
-        if (!stat.isFile() || stat.size > 4096) throw new Error("Expected a small API key file");
-        return Redacted.make((await handle.readFile({ encoding: "utf8", signal })).trim());
+        if (!stat.isFile() || stat.size > maxKeyFileBytes) throw new Error("Expected a small API key file");
+        const content = Buffer.alloc(maxKeyFileBytes + 1);
+        let length = 0;
+        while (length < content.length) {
+          signal.throwIfAborted();
+          const { bytesRead } = await handle.read(content, length, content.length - length, length);
+          if (bytesRead === 0) break;
+          length += bytesRead;
+        }
+        if (length > maxKeyFileBytes) throw new Error("API key file is too large");
+        return Redacted.make(content.toString("utf8", 0, length).trim());
       } finally {
         await handle.close();
       }
