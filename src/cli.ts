@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createRequire } from "node:module";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { Effect, Schema } from "effect";
@@ -7,12 +6,19 @@ import { FetchHttpClient } from "effect/http";
 import { send } from "./client.js";
 import { CliError, exitCodes } from "./errors.js";
 import { describe, operations, origin, plan } from "./operations.js";
+import { version } from "./package-info.js";
+import { installSkill, skillInfo } from "./skill-install.js";
+import { scheduleAutoUpdate, update } from "./update.js";
 
-const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const schemaVersion = 1;
 const jsonInput = Schema.fromJsonString(Schema.Unknown);
 const numericFlag = Schema.fromJsonString(Schema.Finite);
 const catalog = new Map(operations.map(operation => [operation.command, operation]));
+const localCommands = [
+  { command: "update --check", title: "Check npm for a newer CLI version" },
+  { command: "update", title: "Install the latest stable CLI update" },
+  { command: "skill install", title: "Install the bundled Wallbit agent skill" }
+];
 
 function usage(message: string) {
   return new CliError({ code: "USAGE", message });
@@ -23,6 +29,7 @@ function writeJson(stream: NodeJS.WritableStream, value: unknown) {
 }
 
 function help() {
+  const skill = skillInfo();
   return [
     "Wallbit CLI — agent-first access to the Wallbit public API",
     "",
@@ -30,10 +37,12 @@ function help() {
     "  wallbit describe <group> <action>   Show flags, scope and JSON input schema",
     "  wallbit <group> <action> [flags]     Call an operation",
     "  wallbit --version                   Print the installed version",
+    ...localCommands.map(({ command, title }) => `  wallbit ${command.padEnd(27)} ${title}`),
     "",
     "Use named flags or --input '<json>' (use --input - for stdin).",
     "Writes require exactly one of --dry-run (offline) or --execute (live).",
     "Live requests use WALLBIT_API_KEY. Output is JSON by default.",
+    ...(!skill.installed ? [`Install the agent skill with ${skill.installCommand}.`] : []),
     "",
     ...operations.map(operation => `  ${operation.command.padEnd(23)} ${operation.title}`)
   ].join("\n");
@@ -47,10 +56,28 @@ const program = Effect.fnUntraced(function*(args: readonly string[]) {
     return {
       origin,
       version,
+      localCommands,
+      skill: skillInfo(),
       operations: operations.map(({ command, title, effect, scope }) => ({ command, title, effect, scope }))
     };
   }
 
+  if (group === "update") {
+    if (args.length === 2 && action === "--help") {
+      return "Usage: wallbit update [--check]\n\n--check reports the latest stable version without installing it.";
+    }
+    if (args.length === 1) return { command: "update", ...yield* update("manual") };
+    if (args.length === 2 && action === "--check") return { command: "update --check", ...yield* update("check") };
+    return yield* usage("Use wallbit update or wallbit update --check.");
+  }
+  if (group === "skill") {
+    if (args.length === 2 && action === "install") return { command: "skill install", ...yield* installSkill };
+    if ((args.length === 2 && action === "--help") ||
+      (args.length === 3 && action === "install" && flags[0] === "--help")) {
+      return "Usage: wallbit skill install\n\nInstalls the bundled skill in ~/.agents/skills without replacing an existing copy.";
+    }
+    return yield* usage("Use wallbit skill install.");
+  }
   if (group === "describe") {
     const operation = args.length === 3 ? catalog.get(`${action} ${flags[0]}`) : undefined;
     if (!operation) return yield* usage("Use wallbit describe <group> <action> with a command from wallbit commands.");
@@ -130,7 +157,13 @@ const program = Effect.fnUntraced(function*(args: readonly string[]) {
       request: { method: request.method, url: request.url.href, body: request.body }
     };
   }
-  const response = yield* send(request, descriptor.requiresExecute);
+  const response = yield* send(request, descriptor.requiresExecute).pipe(
+    Effect.ensuring(Effect.sync(scheduleAutoUpdate))
+  );
+  if (process.stdout.isTTY && process.stderr.isTTY) {
+    const skill = skillInfo();
+    if (!skill.installed) process.stderr.write(`Install the Wallbit agent skill with ${skill.installCommand}.\n`);
+  }
   return { command: operation.command, ...response };
 });
 

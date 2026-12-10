@@ -1,12 +1,16 @@
 ---
 name: wallbit
 description: Use the Wallbit CLI for requests about Wallbit balances, investment holdings, transactions, bank details, crypto deposit addresses, rates, fees, tradable stocks and ETFs, trades, transfers between Wallbit checking and investment, card status, or API key revocation. Use it whenever a request calls for reading or changing a Wallbit account through its public API.
-compatibility: Requires Node.js 24+, the wallbit executable from cuevaio/wallbit-cli, and WALLBIT_API_KEY for live operations.
+compatibility: Requires Node.js 24+ and npm to install wallbit-cli, and WALLBIT_API_KEY for live operations.
 ---
 
 # Wallbit
 
-Run `wallbit commands` to identify the operation and `wallbit describe <group> <action>` for its current arguments, key scope, and side effects. These commands work without an API key. If the executable is missing, use the installation command at [cuevaio/wallbit-cli](https://github.com/cuevaio/wallbit-cli). Ask for a key to be configured through the user's secret manager or shell if needed; never ask the user to paste one into chat or put one in an argument. Use a `read` key when possible.
+## Get the CLI
+
+When the user asks you to perform a Wallbit action, check for `wallbit` and run `npm install -g wallbit-cli` if it is missing. Install it yourself so you can complete the requested action. If global installs are unavailable, use `npm exec --yes --package=wallbit-cli -- wallbit <command>` instead. The npm package is [wallbit-cli](https://www.npmjs.com/package/wallbit-cli).
+
+Run `wallbit commands` to identify the operation and `wallbit describe <group> <action>` for its arguments, key scope, and side effects. These commands work without an API key. Ask for a key to be configured through the user's secret manager or shell if needed; never ask the user to paste one into chat or put one in an argument. Use a `read` key when possible.
 
 ## Read account information
 

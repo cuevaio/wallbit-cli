@@ -12,13 +12,32 @@ wallbit --version
 wallbit commands
 ```
 
-The [Wallbit agent skill](skills/wallbit/SKILL.md) is included in that package. To install it in agents that read `~/.agents/skills`:
+### Install the agent skill
+
+If you already have the CLI, install its bundled [Wallbit skill](skills/wallbit/SKILL.md) into `~/.agents/skills`. This works offline and preserves any existing copy:
 
 ```sh
-mkdir -p "$HOME/.agents/skills/wallbit"
-cp "$(npm root -g)/wallbit-cli/skills/wallbit/SKILL.md" \
-  "$HOME/.agents/skills/wallbit/SKILL.md"
+wallbit skill install
 ```
+
+If you start with [Skills.sh](https://skills.sh), install the skill into your preferred agent:
+
+```sh
+npx skills add cuevaio/wallbit-cli --skill wallbit
+```
+
+The skill tells your agent to install `wallbit-cli` from npm when you ask it to use Wallbit and the executable is missing.
+
+### Update the CLI
+
+```sh
+wallbit update --check  # Check npm without installing anything
+wallbit update          # Update the current global npm installation
+```
+
+After a live Wallbit invocation, global npm installs check for a newer stable release in the background, at most once every 24 hours. The next invocation uses the updated version. Set `WALLBIT_AUTO_UPDATE=0` to opt out, for example when pinning a version. Auto-update is also skipped in CI, source checkouts, `npx`, and non-global installs. Discovery, help, version output, and dry runs stay offline.
+
+### Configure Wallbit access
 
 Create a key in Wallbit under **Settings → API Keys** and inject it as `WALLBIT_API_KEY` through your shell or secret manager. Use a `read` key for read workflows. The CLI does not store keys, load `.env` automatically, or follow redirects. It sends the key only to `https://api.wallbit.io`.
 
@@ -34,7 +53,7 @@ wallbit fees get --type TRADE
 printf '%s\n' '{"country":"EU","currency":"EUR"}' | wallbit account-details get --input -
 ```
 
-`commands` and `describe` run offline. `describe` returns a JSON input schema, the mapping from long flags to JSON properties, the required Wallbit scope when documented, and the operation's side effect. For input, pass named flags, a JSON object via `--input`, or a JSON object piped into `--input -`. Use one form per invocation; use the enum values listed in `describe`.
+`commands` and `describe` run offline. `commands` lists local tooling separately and reports whether the agent skill is installed. `describe` returns a JSON input schema, the mapping from long flags to JSON properties, the required Wallbit scope when documented, and the operation's side effect. For input, pass named flags, a JSON object via `--input`, or a JSON object piped into `--input -`. Use one form per invocation; use the enum values listed in `describe`.
 
 | Command | Wallbit operation |
 | --- | --- |
@@ -81,12 +100,12 @@ Once the exact operation is authorized, run it with `--execute` in place of `--d
 | Exit | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | Unexpected CLI failure |
-| `2` | Usage, validation, or execution flag error |
+| `1` | Unexpected CLI failure or skill installation error |
+| `2` | Usage, validation, execution flag, or unsupported installation error |
 | `3` | Missing key, authentication failure, or insufficient permissions |
 | `4` | Rate limited |
 | `5` | Other Wallbit HTTP error |
-| `6` | Read transport, timeout, or response format error |
+| `6` | Read transport, timeout, response format, or update error |
 | `7` | Write outcome unknown |
 
 ## Development
