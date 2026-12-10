@@ -4,10 +4,10 @@ An unofficial, agent-first CLI for the [Wallbit public API](https://developer.wa
 
 ## Install
 
-Requires Node.js 24 or newer. Install the package from the GitHub release:
+Requires Node.js 24 or newer. Install the package from npm:
 
 ```sh
-npm install -g https://github.com/cuevaio/wallbit-cli/releases/download/v0.1.0/cuevaio-wallbit-cli-0.1.0.tgz
+npm install -g wallbit-cli
 wallbit --version
 wallbit commands
 ```
@@ -16,7 +16,7 @@ The [Wallbit agent skill](skills/wallbit/SKILL.md) is included in that package. 
 
 ```sh
 mkdir -p "$HOME/.agents/skills/wallbit"
-cp "$(npm root -g)/@cuevaio/wallbit-cli/skills/wallbit/SKILL.md" \
+cp "$(npm root -g)/wallbit-cli/skills/wallbit/SKILL.md" \
   "$HOME/.agents/skills/wallbit/SKILL.md"
 ```
 

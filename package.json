@@ -1,5 +1,5 @@
 {
-  "name": "@cuevaio/wallbit-cli",
+  "name": "wallbit-cli",
   "version": "0.1.0",
   "description": "Agent-first CLI for the Wallbit public API",
   "license": "MIT",
