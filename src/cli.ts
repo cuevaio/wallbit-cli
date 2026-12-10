@@ -41,7 +41,7 @@ function help() {
     "",
     "Use named flags or --input '<json>' (use --input - for stdin).",
     "Writes require exactly one of --dry-run (offline) or --execute (live).",
-    "Live requests use WALLBIT_API_KEY. Output is JSON by default.",
+    "Set WALLBIT_API_KEY or WALLBIT_API_KEY_FILE for live requests. Output is JSON by default.",
     ...(!skill.installed ? [`Install the agent skill with ${skill.installCommand}.`] : []),
     "",
     ...operations.map(operation => `  ${operation.command.padEnd(23)} ${operation.title}`)
@@ -157,7 +157,10 @@ const program = Effect.fnUntraced(function*(args: readonly string[]) {
       request: { method: request.method, url: request.url.href, body: request.body }
     };
   }
-  const response = yield* send(request, descriptor.requiresExecute).pipe(
+  if (descriptor.requiresExecute && process.env.WALLBIT_READ_ONLY === "1") {
+    return yield* new CliError({ code: "READ_ONLY", message: "WALLBIT_READ_ONLY=1 disables live writes." });
+  }
+  const response = yield* send(request).pipe(
     Effect.ensuring(Effect.sync(scheduleAutoUpdate))
   );
   if (process.stdout.isTTY && process.stderr.isTTY) {

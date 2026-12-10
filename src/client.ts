@@ -1,4 +1,6 @@
-import { Config, Effect, Option, Redacted, Schema } from "effect";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { Config, Effect, Option, Predicate, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { CliError } from "./errors.js";
 import type { RequestPlan } from "./operations.js";
@@ -11,18 +13,51 @@ const errorBody = Schema.Struct({
 });
 const jsonObject = Schema.Record(Schema.String, Schema.Unknown);
 
-export const send = Effect.fn("wallbit.send")(function*(plan: RequestPlan, write: boolean) {
-  const key = yield* Config.Redacted("WALLBIT_API_KEY").pipe(
-    Effect.mapError(() => new CliError({
-      code: "MISSING_API_KEY",
-      message: "Set WALLBIT_API_KEY to a valid Wallbit API key."
-    }))
-  );
+const apiKey = Effect.gen(function*() {
+  const direct = yield* Config.option(Config.Redacted("WALLBIT_API_KEY"));
+  if (Option.isSome(direct)) return direct.value;
+  const file = yield* Config.option(Config.String("WALLBIT_API_KEY_FILE"));
+  if (Option.isNone(file)) return yield* new CliError({
+    code: "MISSING_API_KEY",
+    message: "Set WALLBIT_API_KEY or point WALLBIT_API_KEY_FILE at a file containing the key."
+  });
+  return yield* Effect.tryPromise({
+    try: async signal => {
+      const handle = await open(file.value, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size > 4096) throw new Error("Expected a small API key file");
+        return Redacted.make((await handle.readFile({ encoding: "utf8", signal })).trim());
+      } finally {
+        await handle.close();
+      }
+    },
+    catch: () => new CliError({ code: "MISSING_API_KEY", message: "Could not read WALLBIT_API_KEY_FILE." })
+  });
+}).pipe(Effect.mapError(error => error instanceof CliError ? error : new CliError({
+  code: "MISSING_API_KEY",
+  message: "Invalid Wallbit API key configuration."
+})));
+
+function redactJson(value: unknown, redact: (value: string) => string): unknown {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map(item => redactJson(item, redact));
+  if (Predicate.isObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), redactJson(item, redact)]));
+  }
+  return value;
+}
+
+export const send = Effect.fn("wallbit.send")(function*(plan: RequestPlan) {
+  const key = yield* apiKey;
   const secret = Redacted.value(key);
   if (!/^[\x21-\x7e]+$/.test(secret)) {
-    return yield* new CliError({ code: "MISSING_API_KEY", message: "Set WALLBIT_API_KEY to a valid Wallbit API key." });
+    return yield* new CliError({ code: "MISSING_API_KEY", message: "Configure a valid Wallbit API key." });
   }
-  const scrub = (value: string | undefined) => value?.replaceAll(secret, "[redacted]").slice(0, 500);
+  const redact = (value: string) => value.replaceAll(secret, "[redacted]");
+  const scrub = (value: string | undefined) => value === undefined ? undefined : redact(value).slice(0, 500);
+  const { acknowledges } = plan;
+  const write = acknowledges !== undefined;
   const client = yield* HttpClient.HttpClient;
   let request = HttpClientRequest.make(plan.method)(plan.url, {
     acceptJson: true,
@@ -75,13 +110,14 @@ export const send = Effect.fn("wallbit.send")(function*(plan: RequestPlan, write
           return yield* new CliError({ code: "API_ERROR", message: `Wallbit returned HTTP ${status}.`, details });
       }
     }
+    if (acknowledges !== undefined && (status !== 200 || !acknowledges(raw))) return yield* uncertain(meta);
     if (status === 204) return { result: null, meta };
     const decoded = yield* Schema.decodeUnknownEffect(jsonObject)(raw).pipe(
       Effect.mapError(() => write ? uncertain(meta) : new CliError({
         code: "INVALID_RESPONSE", message: "Wallbit did not return a JSON object.", details: meta
       }))
     );
-    return { result: decoded, meta };
+    return { result: redactJson(decoded, redact), meta };
   }).pipe(
     Effect.scoped,
     Effect.timeoutOrElse({

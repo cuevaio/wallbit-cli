@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
@@ -10,9 +13,10 @@ const cardUuid = "550e8400-e29b-41d4-a716-446655440000";
 const market = { symbol: "BRK.B", direction: "BUY", currency: "USD", order_type: "MARKET", amount: 12.5 };
 const transfer = { currency: "USD", from: "DEFAULT", to: "INVESTMENT", amount: 25 };
 
-function invoke(args, { mode = "echo", key = "test-wallbit-key", stdin } = {}) {
+function invoke(args, { mode = "echo", key = "test-wallbit-key", keyFile, readOnly, stdin } = {}) {
   const child = spawnSync(process.execPath, ["--import", mock, cli, ...args], {
-    env: { ...process.env, NODE_OPTIONS: "", MOCK_WALLBIT: mode, WALLBIT_API_KEY: key },
+    env: { ...process.env, NODE_OPTIONS: "", MOCK_WALLBIT: mode, WALLBIT_API_KEY: key ?? undefined,
+      WALLBIT_API_KEY_FILE: keyFile, WALLBIT_READ_ONLY: readOnly },
     input: stdin,
     encoding: "utf8",
     timeout: 5000
@@ -65,7 +69,8 @@ for (const [command, method, path, flags = [], body, write] of endpoints) {
     const args = [...command.split(" "), ...flags, ...(write ? ["--execute"] : [])];
     const { status, output } = invoke(args);
     assert.equal(status, 0);
-    assert.deepEqual(output.result, { url: root + path, method, ...(body === undefined ? {} : { body }) });
+    const request = write ? output.result.request : output.result;
+    assert.deepEqual(request, { url: root + path, method, ...(body === undefined ? {} : { body }) });
     assert.deepEqual(output.meta, { status: 200, requestId: "test-request", rateLimit: { remaining: "59" } });
   });
   if (write) test(`${command} needs explicit execution and previews offline`, () => {
@@ -153,9 +158,51 @@ test("returns structured failures and preserves rate-limit hints", () => {
 });
 
 test("treats lost write acknowledgments as unknown outcomes", () => {
-  for (const mode of ["server", "network", "malformed", "redirect"]) {
+  for (const mode of ["server", "network", "malformed", "redirect", "empty", "request-timeout", "unrelated"]) {
     const { status, output } = invoke(["api-key", "revoke", "--execute"], { mode });
     assert.equal(status, 7);
     assert.equal(output.error.code, "OUTCOME_UNKNOWN");
   }
+});
+
+test("requires a matching write receipt without treating a pending order as filled", () => {
+  const trade = ["trades", "create", "--input", JSON.stringify(market), "--execute"];
+  const card = ["cards", "update-status", "--card-uuid", cardUuid, "--status", "SUSPENDED", "--execute"];
+  assert.equal(invoke(trade).output.result.data.status, "REQUESTED");
+  assert.equal(invoke(card).output.result.data.status, "SUSPENDED");
+  for (const args of [trade, card]) {
+    const { status, output } = invoke(args, { mode: "mismatch" });
+    assert.equal(status, 7);
+    assert.equal(output.error.code, "OUTCOME_UNKNOWN");
+  }
+});
+
+test("redacts the literal API key from nested values and keys in a successful response", () => {
+  const { output } = invoke(["balance", "checking"], { mode: "redaction" });
+  assert.deepEqual(output.result, { data: [{ "key-[redacted]": "before [redacted] after" }] });
+});
+
+test("loads the key from a private file without exposing its path; direct input takes precedence", async t => {
+  const scratch = await mkdtemp(join(tmpdir(), "wallbit-key-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const file = join(scratch, "key");
+  await writeFile(file, "test-wallbit-key\r\n", { mode: 0o600 });
+  const args = ["balance", "checking"];
+  assert.equal(invoke(args, { key: null, keyFile: file }).output.ok, true);
+  assert.equal(invoke(args, { keyFile: join(scratch, "missing") }).output.ok, true);
+  const missing = invoke(args, { key: null, keyFile: join(scratch, "missing") }).output;
+  assert.equal(missing.error.code, "MISSING_API_KEY");
+  assert.doesNotMatch(missing.error.message, /wallbit-key-test/);
+});
+
+test("read-only mode blocks every live write before authentication but still allows previews and fee reads", () => {
+  for (const [command, , , flags = [], , write] of endpoints) {
+    if (!write) continue;
+    const args = [...command.split(" "), ...flags];
+    const { status, output } = invoke([...args, "--execute"], { key: null, mode: "offline", readOnly: "1" });
+    assert.equal(status, 3);
+    assert.equal(output.error.code, "READ_ONLY");
+    assert.equal(invoke([...args, "--dry-run"], { key: null, mode: "offline", readOnly: "1" }).output.dryRun, true);
+  }
+  assert.equal(invoke(["fees", "get", "--type", "TRADE"], { readOnly: "1" }).output.ok, true);
 });

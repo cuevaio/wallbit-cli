@@ -57,7 +57,8 @@ export const installSkill = Effect.tryPromise({
         throw error;
       }
     } finally {
-      await rm(temporary, { force: true, recursive: true });
+      // Cleanup is best effort once the skill has been published.
+      await rm(temporary, { force: true, recursive: true }).catch(() => {});
     }
   },
   catch: () => new CliError({

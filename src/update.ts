@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, accessSync, realpathSync, statSync } from "node:fs";
+import { constants, accessSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -34,7 +34,7 @@ const stateName = createHash("sha256").update(packageDirectory).digest("hex").sl
 
 function stateDirectory() {
   const cache = process.env.XDG_CACHE_HOME || (windows ? process.env.LOCALAPPDATA : undefined);
-  return resolve(cache || join(homedir(), ".cache"), packageName, stateName);
+  return join(cache && isAbsolute(cache) ? cache : join(homedir(), ".cache"), packageName, stateName);
 }
 
 function globalPrefix() {
@@ -46,7 +46,9 @@ function globalPrefix() {
   const bin = windows ? join(prefix, "wallbit.cmd") : join(prefix, "bin", "wallbit");
   try {
     if (windows) {
-      if (!statSync(bin).isFile()) return;
+      const shim = readFileSync(bin, "utf8");
+      const target = /"%dp0%\\([^"\r\n]+)"\s+%\*\s*$/i.exec(shim)?.[1];
+      if (!target || realpathSync(resolve(prefix, target)) !== realpathSync(join(packageDirectory, "dist", "cli.js"))) return;
     } else if (realpathSync(bin) !== realpathSync(join(packageDirectory, "dist", "cli.js"))) {
       return;
     }
@@ -126,11 +128,12 @@ const installVersion = Effect.fnUntraced(function*(prefix: string, directory: st
   if (installed !== latest) return yield* updateError("npm finished but the running installation was not updated.");
 });
 
-const acquireLock = (directory: string) => Effect.tryPromise({
+const acquireLock = Effect.tryPromise({
   try: async () => {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const modules = dirname(packageDirectory);
     const controller = new AbortController();
-    const release = await lockfile.lock(directory, {
+    const release = await lockfile.lock(modules, {
+      lockfilePath: join(modules, `.${packageName}-update.lock`),
       stale: 180000,
       update: 30000,
       retries: 0,
@@ -140,7 +143,7 @@ const acquireLock = (directory: string) => Effect.tryPromise({
   },
   catch: error => error instanceof Error && "code" in error && error.code === "ELOCKED"
     ? new CliError({ code: "UPDATE_IN_PROGRESS", message: "Another Wallbit CLI update is already running." })
-    : updateError("Could not open the Wallbit CLI update cache.")
+    : updateError("Could not lock this npm installation for update. Check permissions for the global npm prefix.")
 });
 
 export const update = Effect.fnUntraced(function*(mode: "check" | "manual" | "auto") {
@@ -163,11 +166,14 @@ export const update = Effect.fnUntraced(function*(mode: "check" | "manual" | "au
   }
   const directory = stateDirectory();
   return yield* Effect.acquireUseRelease(
-    acquireLock(directory),
+    acquireLock,
     ({ signal }) => Effect.gen(function*() {
       if (mode === "auto" && !due(directory)) return { status: "skipped" };
       yield* Effect.tryPromise({
-        try: () => writeFile(join(directory, "last-check"), "", { mode: 0o600 }),
+        try: async () => {
+          await mkdir(directory, { recursive: true, mode: 0o700 });
+          await writeFile(join(directory, "last-check"), "", { mode: 0o600 });
+        },
         catch: () => updateError("Could not record the Wallbit CLI update check.")
       });
       const installedVersion = yield* readInstalled;

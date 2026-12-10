@@ -6,18 +6,22 @@ type Value = string | number;
 type Input = Readonly<Record<string, Value | undefined>>;
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
-interface Operation {
+type Acknowledges = (result: unknown, input: Input) => boolean;
+
+type Operation = {
   readonly command: string;
   readonly method: Method;
   readonly path: string;
   readonly title: string;
   readonly scope: "read" | "trade" | "any" | "unspecified";
-  readonly effect: "read" | "trade" | "move-funds" | "update-card" | "revoke-key";
   readonly input: Schema.ConstraintDecoder<Input>;
   readonly send?: "body" | "query";
   readonly notes?: string;
   readonly pagination?: { readonly items: string; readonly metadata: string };
-}
+} & (
+  | { readonly effect: "read"; readonly acknowledges?: never }
+  | { readonly effect: "trade" | "move-funds" | "update-card" | "revoke-key"; readonly acknowledges: Acknowledges }
+);
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 const text = Schema.String.check(Schema.isPattern(/\S/u, { message: "Must not be blank" }));
@@ -38,6 +42,10 @@ const page = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const nonnegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const account = Schema.Literals(["DEFAULT", "INVESTMENT"]);
+const direction = Schema.Literals(["BUY", "SELL"]);
+const orderType = Schema.Literals(["MARKET", "LIMIT", "STOP", "STOP_LIMIT"]);
+const cardStatus = Schema.Literals(["ACTIVE", "SUSPENDED"]);
+const uuid = Schema.String.check(Schema.isUUID());
 const transactionCurrencies = [
   "USD", "EUR", "ARS", "MXN", "USDC", "USDT", "BOB", "COP",
   "PEN", "DOP", "BRL", "PHP", "CLP", "GTQ", "PAB", "CRC"
@@ -68,9 +76,9 @@ const transactions = Schema.Struct({
 
 const trade = Schema.Struct({
   symbol,
-  direction: Schema.Literals(["BUY", "SELL"]),
+  direction,
   currency: Schema.Literal("USD"),
-  order_type: Schema.Literals(["MARKET", "LIMIT", "STOP", "STOP_LIMIT"]),
+  order_type: orderType,
   amount: Schema.optionalKey(positive.annotate({ description: "Order amount in USD; excludes shares" })),
   shares: Schema.optionalKey(positive.annotate({ description: "Number of shares; excludes amount" })),
   stop_price: Schema.optionalKey(positive.annotate({ description: "Required for STOP and STOP_LIMIT only" })),
@@ -108,6 +116,17 @@ const trade = Schema.Struct({
   })
 );
 
+// Require enough of each documented response to acknowledge the requested write.
+// Financial statuses are returned as Wallbit reports them, including pending states.
+const isTradeReceipt = Schema.is(Schema.Struct({
+  data: Schema.Struct({ symbol, direction, order_type: orderType, status: text })
+}));
+const isTransferReceipt = Schema.is(Schema.Struct({ uuid, status: text }));
+const isCardReceipt = Schema.is(Schema.Struct({ data: Schema.Struct({ uuid, status: cardStatus }) }));
+const isKeyRevocation = Schema.is(Schema.Struct({
+  message: Schema.String.check(Schema.isPattern(/^API key revoked successfully\.?$/iu))
+}));
+
 export const operations: readonly Operation[] = [
   { command: "balance checking", method: "GET", path: "/balance/checking", title: "Get available checking balances",
     scope: "read", effect: "read", input: empty },
@@ -118,6 +137,9 @@ export const operations: readonly Operation[] = [
     pagination: { items: "/data/data", metadata: "/data" } },
   { command: "trades create", method: "POST", path: "/trades", title: "Submit a stock or ETF order",
     scope: "trade", effect: "trade", input: trade, send: "body",
+    acknowledges: (result, input) => isTradeReceipt(result) &&
+      result.data.symbol.toUpperCase() === String(input.symbol).toUpperCase() &&
+      result.data.direction === input.direction && result.data.order_type === input.order_type,
     notes: "Supply exactly one of amount (USD) and shares. Status REQUESTED is not a fill. STOP and STOP_LIMIT are listed by OpenAPI." },
   { command: "fees get", method: "POST", path: "/fees", title: "Get the account's fee configuration",
     scope: "read", effect: "read", input: Schema.Struct({ type: Schema.Literal("TRADE") }), send: "body",
@@ -153,17 +175,20 @@ export const operations: readonly Operation[] = [
       to: account,
       amount: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 999999 }))
     }).check(Schema.makeFilter(({ from, to }) => from !== to, { message: "from and to must differ" })),
+    acknowledges: isTransferReceipt,
     notes: "Requires completed investment verification. Wallbit's reference does not identify a specific key scope." },
   { command: "cards list", method: "GET", path: "/cards", title: "List active or suspended cards",
     scope: "read", effect: "read", input: empty },
   { command: "cards update-status", method: "PATCH", path: "/cards/{cardUuid}/status",
     title: "Block (SUSPENDED) or unblock (ACTIVE) a card", scope: "trade", effect: "update-card",
     input: Schema.Struct({
-      cardUuid: Schema.String.check(Schema.isUUID()),
-      status: Schema.Literals(["ACTIVE", "SUSPENDED"])
-    }), send: "body" },
+      cardUuid: uuid,
+      status: cardStatus
+    }), send: "body",
+    acknowledges: (result, input) => isCardReceipt(result) &&
+      result.data.uuid.toLowerCase() === String(input.cardUuid).toLowerCase() && result.data.status === input.status },
   { command: "api-key revoke", method: "DELETE", path: "/api-key", title: "Permanently revoke the current key",
-    scope: "any", effect: "revoke-key", input: empty,
+    scope: "any", effect: "revoke-key", input: empty, acknowledges: isKeyRevocation,
     notes: "Revokes the API key used to invoke this request. Create and verify a replacement first when rotating keys." }
 ];
 
@@ -196,6 +221,7 @@ export interface RequestPlan {
   readonly method: Method;
   readonly url: URL;
   readonly body?: Input;
+  readonly acknowledges?: (result: unknown) => boolean;
 }
 
 export function plan(operation: Operation, input: Input): RequestPlan {
@@ -211,9 +237,13 @@ export function plan(operation: Operation, input: Input): RequestPlan {
   if (operation.send === "query") {
     for (const [key, value] of fields) url.searchParams.set(key, String(value));
   }
+  const { acknowledges } = operation;
   return {
     method: operation.method,
     url,
-    ...(operation.send === "body" ? { body: Object.fromEntries(fields) } : {})
+    ...(operation.send === "body" ? { body: Object.fromEntries(fields) } : {}),
+    ...(acknowledges === undefined ? {} : {
+      acknowledges: (result: unknown) => acknowledges(result, input)
+    })
   };
 }

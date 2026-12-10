@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import lockfile from "proper-lockfile";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(source, "dist", "cli.js");
@@ -20,11 +21,11 @@ async function sandbox(t) {
   return {
     root,
     home,
-    execute(args, { response = "offline", entry = cli, cwd = root } = {}) {
+    execute(args, { response = "offline", entry = cli, cwd = root, cache = join(root, "cache") } = {}) {
       const result = spawnSync(process.execPath, ["--import", registry, entry, ...args], {
         cwd,
         env: {
-          ...process.env, HOME: home, USERPROFILE: home, XDG_CACHE_HOME: join(root, "cache"),
+          ...process.env, HOME: home, USERPROFILE: home, XDG_CACHE_HOME: cache,
           XDG_CONFIG_HOME: join(root, "config"), MOCK_NPM: response, WALLBIT_API_KEY: "fixture-key",
           NODE_OPTIONS: ""
         },
@@ -91,23 +92,37 @@ test("checks the stable npm version without sending the Wallbit key or changing 
   assert.equal(output(execute(["update"])).error.code, "UNSUPPORTED_INSTALLATION");
 });
 
-test("auto-update worker recognizes a global installation and respects the 24-hour cooldown", {
-  skip: process.platform === "win32"
-}, async t => {
+test("update worker respects the cooldown and locks the global installation across cache roots", async t => {
   const { root, execute } = await sandbox(t);
   const prefix = join(root, "prefix");
-  const installed = join(prefix, "lib", "node_modules", "wallbit-cli");
-  const bin = join(prefix, "bin");
+  const windows = process.platform === "win32";
+  const modules = join(prefix, windows ? "" : "lib", "node_modules");
+  const installed = join(modules, "wallbit-cli");
   await mkdir(installed, { recursive: true });
-  await mkdir(bin, { recursive: true });
   await cp(join(source, "dist"), join(installed, "dist"), { recursive: true });
   await cp(join(source, "package.json"), join(installed, "package.json"));
-  await symlink(join(source, "node_modules"), join(installed, "node_modules"));
+  await symlink(join(source, "node_modules"), join(installed, "node_modules"), "junction");
   const entry = join(installed, "dist", "cli.js");
-  await symlink(entry, join(bin, "wallbit"));
+  if (windows) {
+    const shim = join(prefix, "wallbit.cmd");
+    await writeFile(shim, '@echo off\r\n"%dp0%\\node_modules\\unrelated\\dist\\cli.js" %*\r\n');
+    assert.equal(output(execute(["update", "--check"], { entry, response: version })).canSelfUpdate, false);
+    await writeFile(shim, '@echo off\r\n"%_prog%" "%dp0%\\node_modules\\wallbit-cli\\dist\\cli.js" %*\r\n');
+  } else {
+    const bin = join(prefix, "bin");
+    await mkdir(bin, { recursive: true });
+    await symlink(entry, join(bin, "wallbit"));
+  }
   const before = output(execute(["update", "--check"], { entry, response: version }));
   assert.equal(before.canSelfUpdate, true);
   assert.equal(before.status, "current");
+  const release = await lockfile.lock(modules, { lockfilePath: join(modules, ".wallbit-cli-update.lock") });
+  try {
+    const blocked = output(execute(["update"], { entry, cache: join(root, "other-cache") }));
+    assert.equal(blocked.error.code, "UPDATE_IN_PROGRESS");
+  } finally {
+    await release();
+  }
   const result = execute([], { entry: join(installed, "dist", "update-worker.js"), response: version });
   assert.equal(result.status, 0);
   assert.equal(result.stdout, "");

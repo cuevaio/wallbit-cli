@@ -25,12 +25,36 @@ globalThis.fetch = async (url, options) => {
       return new Response("<html>gateway error</html>", { status: 502 });
     case "malformed":
       return new Response("<html>unexpected page</html>", { status: 200 });
-    default:
+    case "empty":
+      return new Response(null, { status: 204 });
+    case "request-timeout":
+      return new Response("timeout", { status: 408 });
+    case "unrelated":
+      return Response.json({ message: "An unrelated response" });
+    case "redaction":
+      return Response.json({ data: [{ "key-test-wallbit-key": "before test-wallbit-key after" }] });
+    default: {
       if (options.body !== undefined) assert.equal(headers.get("content-type"), "application/json");
-      return Response.json({
+      const request = {
         url,
         method: options.method,
         body: options.body === undefined ? undefined : JSON.parse(Buffer.from(options.body))
-      }, { headers: { "X-Request-Id": "test-request", "X-RateLimit-Remaining": "59" } });
+      };
+      const path = new URL(url).pathname;
+      let result;
+      if (path.endsWith("/trades")) {
+        const { symbol, direction, order_type } = request.body;
+        result = { data: { symbol, direction: mode === "mismatch" ? "SELL" : direction, order_type, status: "REQUESTED" } };
+      } else if (path.endsWith("/operations/internal")) {
+        result = { uuid: "88fe2270-8945-4427-83c8-1927fb19bc54", status: "COMPLETED" };
+      } else if (options.method === "PATCH") {
+        result = { data: { uuid: path.split("/").at(-2), status: mode === "mismatch" ? "ACTIVE" : request.body.status } };
+      } else if (options.method === "DELETE") {
+        result = { message: "API Key revoked successfully." };
+      }
+      return Response.json(result ? { ...result, request } : request, {
+        headers: { "X-Request-Id": "test-request", "X-RateLimit-Remaining": "59" }
+      });
+    }
   }
 };

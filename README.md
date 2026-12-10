@@ -39,7 +39,13 @@ After a live Wallbit invocation, global npm installs check for a newer stable re
 
 ### Configure Wallbit access
 
-Create a key in Wallbit under **Settings → API Keys** and inject it as `WALLBIT_API_KEY` through your shell or secret manager. Use a `read` key for read workflows. The CLI does not store keys, load `.env` automatically, or follow redirects. It sends the key only to `https://api.wallbit.io`.
+Create a key in Wallbit under **Settings → API Keys**. Set `WALLBIT_API_KEY` through your shell or secret manager, or use `WALLBIT_API_KEY_FILE` to point to a private file containing only the key. `WALLBIT_API_KEY` takes precedence when both are set. The CLI does not store keys, load `.env` automatically, or follow redirects. It sends the key only to `https://api.wallbit.io`.
+
+For read workflows, use a `read` key and set `WALLBIT_READ_ONLY=1` to block every live write locally, including self-revocation. Dry runs remain available.
+
+```sh
+WALLBIT_API_KEY_FILE="$HOME/.config/wallbit/read-key" WALLBIT_READ_ONLY=1 wallbit balance checking
+```
 
 ## Discover and run
 
@@ -95,14 +101,14 @@ Once the exact operation is authorized, run it with `--execute` in place of `--d
 - Failure prints one JSON object to stderr with `ok: false` and `error.code`, `error.message`, and optional `error.details`. stdout stays empty.
 - Pagination is explicit: request one `--page` at a time. Asset rows are at `result.data`, and asset pagination fields are at `result.{current_page,pages,count}`. Transaction rows are at `result.data.data`, and transaction pagination fields are at `result.data.{current_page,pages,count}`.
 - Each invocation sends at most one request with a 20-second deadline. For rate-limited reads, use `error.details.rateLimit.retryAfter` (seconds or HTTP date) or `reset` (Unix seconds), when provided.
-- After `OUTCOME_UNKNOWN`, check Wallbit state before sending another write. The public API does not document idempotency keys.
+- Live writes require a matching acknowledgment. If the acknowledgment is missing or unexpected, the CLI returns `OUTCOME_UNKNOWN`; check Wallbit state before sending another write. The public API does not document idempotency keys.
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | Success |
 | `1` | Unexpected CLI failure or skill installation error |
 | `2` | Usage, validation, execution flag, or unsupported installation error |
-| `3` | Missing key, authentication failure, or insufficient permissions |
+| `3` | Missing key, authentication failure, insufficient permissions, or read-only mode |
 | `4` | Rate limited |
 | `5` | Other Wallbit HTTP error |
 | `6` | Read transport, timeout, response format, or update error |

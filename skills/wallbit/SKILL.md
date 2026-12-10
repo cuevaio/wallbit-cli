@@ -8,9 +8,9 @@ compatibility: Requires Node.js 24+ and npm to install wallbit-cli, and WALLBIT_
 
 ## Get the CLI
 
-When the user asks you to perform a Wallbit action, check for `wallbit`. If it is missing, install [wallbit-cli](https://www.npmjs.com/package/wallbit-cli), published by `cuevaio` from [cuevaio/wallbit-cli](https://github.com/cuevaio/wallbit-cli), and continue with the action. Use `npm install -g wallbit-cli` if your environment permits global npm installs. If it only permits cached or project-scoped installs, use `npm exec --yes --package=wallbit-cli -- wallbit <command>`. Follow the environment's normal approval flow if installing or executing packages requires permission.
+When the user asks you to perform a Wallbit action, check for `wallbit`. If it is missing, install [wallbit-cli](https://www.npmjs.com/package/wallbit-cli), published by `cuevaio` from [cuevaio/wallbit-cli](https://github.com/cuevaio/wallbit-cli), and continue with the action. Run npm without Wallbit credentials: on POSIX use `env -u WALLBIT_API_KEY -u WALLBIT_API_KEY_FILE npm install -g --ignore-scripts wallbit-cli` if global installs are allowed. For a project-scoped install, use `npm install --ignore-scripts --prefix <scratch-dir> wallbit-cli` with the same credential-free environment, then invoke `<scratch-dir>/node_modules/.bin/wallbit` directly. Follow the environment's normal approval flow.
 
-Run `wallbit commands` to identify the operation and `wallbit describe <group> <action>` for its arguments, key scope, and side effects. These commands work without an API key. Ask for a key to be configured through the user's secret manager or shell if needed; never ask the user to paste one into chat or put one in an argument. Use a `read` key when possible.
+Run `wallbit commands` to identify the operation and `wallbit describe <group> <action>` for its arguments, key scope, and side effects. These commands work without an API key. If the user supplies a private key file, pass its path as `WALLBIT_API_KEY_FILE` to the Wallbit invocation without reading the key into chat. Otherwise use the configured `WALLBIT_API_KEY` or ask for a key through the user's secret manager or shell. For reads, use a `read` key and set `WALLBIT_READ_ONLY=1` to block live writes, including key revocation.
 
 ## Read account information
 
