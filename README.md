@@ -20,7 +20,7 @@ If you already have the CLI, install its bundled [Wallbit skill](skills/wallbit/
 wallbit skill install
 ```
 
-If you start with [Skills.sh](https://skills.sh), install the skill into your preferred agent:
+If you start with [the Wallbit listing on Skills.sh](https://skills.sh/cuevaio/wallbit-cli/wallbit), install the skill into your preferred agent:
 
 ```sh
 npx skills add cuevaio/wallbit-cli --skill wallbit
